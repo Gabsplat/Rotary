@@ -1,4 +1,4 @@
-import { estadoPublico, obtenerConfig, vendedoresPublicos } from "@/lib/rifa";
+import { MINUTOS_RESERVA, estadoPublico, obtenerConfig, vendedoresPublicos } from "@/lib/rifa";
 import type { Metadata } from "next";
 import Rifa from "./Rifa";
 import "./rifa.css";
@@ -28,6 +28,7 @@ export default async function Page({
     <main className="overflow-x-clip">
       <Rifa
         config={{
+          minutosReserva: MINUTOS_RESERVA,
           nombre: config.nombre,
           precio: config.precio,
           premio: config.premio,

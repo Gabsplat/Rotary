@@ -6,7 +6,7 @@ Guía para publicar y operar la rifa de 100 números y el panel de socios.
 
 | Ruta | Quién la usa | Qué hace |
 |---|---|---|
-| `/rifa` | Compradores | Grilla de números, reserva de 15 minutos y envío del comprobante. Con `?v=<id>` llega con el vendedor preseleccionado. |
+| `/rifa` | Compradores | Grilla de números, reserva de 60 minutos y envío del comprobante. Con `?v=<id>` llega con el vendedor preseleccionado. |
 | `/panel` | Socios | Resumen, pagos por verificar, enlace propio de vendedor, alta de ventas en efectivo. |
 | `/panel/pedidos` | Socios | Todas las operaciones, con filtros por estado. |
 | `/panel/configuracion` | Socios | Datos de la rifa y activación. |
@@ -92,7 +92,7 @@ resto de los socios se carga desde el panel.
 ## Cómo funciona
 
 - **Reserva.** El comprador elige uno o varios números (hasta 10) y carga
-  nombre, teléfono y vendedor. Quedan reservados 15 minutos y se pagan con una
+  nombre, teléfono y vendedor. Quedan reservados 60 minutos y se pagan con una
   sola transferencia por el total. Si alguno de los elegidos lo tomó otra
   persona, no se reserva ninguno. Un índice único en la base impide que
   dos personas reserven el mismo número a la vez.
@@ -100,13 +100,21 @@ resto de los socios se carga desde el panel.
   petición es 4,5 MB). Las fotos grandes se achican en el navegador antes de
   subir. Al enviarlo, el número queda "por verificar" sin vencimiento.
 - **Vencimiento.** Una reserva vencida libera el número. Si el comprador manda
-  el comprobante tarde y nadie más tomó el número, se acepta igual.
+  el comprobante tarde y la compra sigue íntegra, se acepta igual. Si falta
+  algún número, se rechaza el envío completo y se deriva al vendedor.
+  Las reservas anteriores mantienen su vencimiento original.
 - **Confirmación.** Es manual: un socio verifica en la cuenta que el dinero
   entró y toca **Confirmar pago**. En una compra de varios números, el panel
-  muestra "Compra de N" en cada uno y confirmar uno confirma todos.
+  muestra "Compra de N" en cada uno y solo confirma si todos están pendientes.
 - **Efectivo.** El socio carga la venta desde el panel y el número queda
   vendido en el acto, marcado "sin rendir". Cuando el vendedor entrega la
   plata, se toca **Marcar rendido**.
+- **Tus ventas.** El vendedor puede aceptar efectivo de una reserva vigente
+  sin comprobante si recibió el total del grupo. Para una vencida, primero
+  verificá que no sea un reintento ya cobrado. En "Reservas vencidas" se
+  registra una venta nueva vinculada por auditoría, únicamente si todos los
+  números están libres. Si hay conflicto, no se registra ninguno. No uses
+  este flujo para transferencias ni para volver a cobrar una venta sin rendir.
 - **Liberar / anular.** Devuelve el número a disponible. Sirve para reservas,
   pagos rechazados y ventas cargadas por error.
 - **Registro.** Cada confirmación, liberación, venta en efectivo, rendición y

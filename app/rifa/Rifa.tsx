@@ -10,12 +10,12 @@ import Confeti from "./Confeti";
 
 const CLAVE_RESERVA = "rifa-reserva";
 const MAX_COMPROBANTE = 4 * 1024 * 1024;
-const SEGUNDOS_RESERVA = 15 * 60;
 const MAX_POR_COMPRA = 10;
 
 type Vendedor = { id: number; nombre: string };
 
 type ConfigPublica = {
+  minutosReserva: number;
   nombre: string;
   precio: number;
   premio: string;
@@ -74,6 +74,7 @@ export default function Rifa({
   const [ruleta, setRuleta] = useState<number | null>(null);
   const [paso, setPaso] = useState<Paso | null>(null);
   const [reservaGuardada, setReservaGuardada] = useState<Reserva | null>(null);
+  const [conflicto, setConflicto] = useState(false);
   const [busqueda, setBusqueda] = useState("");
   const temporizadores = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -103,7 +104,10 @@ export default function Rifa({
       .then(({ reserva }) => {
         if (reserva?.estado === "reservada" && Array.isArray(reserva.numeros))
           setReservaGuardada({ token, ...reserva });
-        else localStorage.removeItem(CLAVE_RESERVA);
+        else {
+          setConflicto(reserva?.estado === "conflicto" || reserva?.estado === "vencida");
+          localStorage.removeItem(CLAVE_RESERVA);
+        }
       })
       .catch(() => {});
   }, []);
@@ -202,12 +206,18 @@ export default function Rifa({
               que se hagan ahora no son válidas.
             </p>
           )}
+          {conflicto && !paso && (
+            <Aviso>
+              Tu reserva anterior ya no está completa. Si transferiste, no vuelvas
+              a pagar. Contactá a tu vendedor con el comprobante.
+            </Aviso>
+          )}
           {reservaGuardada && !paso && (
             <button
               onClick={() => setPaso({ tipo: "pago", reserva: reservaGuardada })}
               className="mb-8 w-full rounded-2xl bg-gold-rotary px-5 py-4 text-left text-sm font-bold text-ink transition-colors hover:bg-white"
             >
-              Tenés reservado {listar(reservaGuardada.numeros)}. Tocá acá para
+              Elegiste {listar(reservaGuardada.numeros)}. Tocá acá para
               enviar el comprobante.
             </button>
           )}
@@ -381,7 +391,7 @@ export default function Rifa({
             <PasoJuego
               n={2}
               titulo="Reservalo y transferí"
-              texto="Queda guardado a tu nombre durante 15 minutos mientras hacés la transferencia."
+              texto={`Queda guardado a tu nombre durante ${config.minutosReserva} minutos mientras hacés la transferencia.`}
             />
             <PasoJuego
               n={3}
@@ -447,6 +457,7 @@ export default function Rifa({
                 vendedorInicial={vendedorInicial}
                 onReservado={(reserva) => {
                   localStorage.setItem(CLAVE_RESERVA, reserva.token);
+                  setConflicto(false);
                   setReservaGuardada(reserva);
                   setElegidos([]);
                   setPaso({ tipo: "pago", reserva });
@@ -456,11 +467,12 @@ export default function Rifa({
             )}
             {paso.tipo === "pago" && (
               <Pago
+                minutosReserva={config.minutosReserva}
                 reserva={paso.reserva}
-                onEnviado={() => {
+                onEnviado={(numeros) => {
                   localStorage.removeItem(CLAVE_RESERVA);
                   setReservaGuardada(null);
-                  setPaso({ tipo: "enviado", numeros: paso.reserva.numeros });
+                  setPaso({ tipo: "enviado", numeros });
                   actualizar();
                 }}
               />
@@ -752,7 +764,7 @@ async function achicarImagen(archivo: File): Promise<File> {
 const RADIO = 30;
 const PERIMETRO = 2 * Math.PI * RADIO;
 
-function Reloj({ restante }: { restante: number }) {
+function Reloj({ restante, minutosReserva }: { restante: number; minutosReserva: number }) {
   const minutos = String(Math.floor(restante / 60)).padStart(2, "0");
   const segundos = String(restante % 60).padStart(2, "0");
   const apurado = restante < 120;
@@ -768,7 +780,7 @@ function Reloj({ restante }: { restante: number }) {
           strokeWidth="6"
           strokeLinecap="round"
           strokeDasharray={PERIMETRO}
-          strokeDashoffset={PERIMETRO * (1 - restante / SEGUNDOS_RESERVA)}
+          strokeDashoffset={PERIMETRO * (1 - restante / (minutosReserva * 60))}
           className={`rifa-anillo ${apurado ? "stroke-red-600" : "stroke-blue-rotary"}`}
         />
       </svg>
@@ -784,11 +796,13 @@ function Reloj({ restante }: { restante: number }) {
 }
 
 function Pago({
+  minutosReserva,
   reserva,
   onEnviado,
 }: {
+  minutosReserva: number;
   reserva: Reserva;
-  onEnviado: () => void;
+  onEnviado: (numeros: number[]) => void;
 }) {
   const restante = useRestante(reserva.venceEn);
   const [error, setError] = useState("");
@@ -809,8 +823,8 @@ function Pago({
       const cuerpo = new FormData();
       cuerpo.set("token", reserva.token);
       cuerpo.set("comprobante", listo);
-      await pedir("/api/rifa/comprobante", { method: "POST", body: cuerpo });
-      onEnviado();
+      const { numeros } = await pedir("/api/rifa/comprobante", { method: "POST", body: cuerpo });
+      onEnviado(numeros);
     } catch (e) {
       setError((e as Error).message);
       setEnviando(false);
@@ -824,51 +838,53 @@ function Pago({
         <h3 className="flex-1 font-display text-3xl leading-none tracking-tight">
           Es casi tuyo
         </h3>
-        {restante > 0 && <Reloj restante={restante} />}
+        {restante > 0 && <Reloj restante={restante} minutosReserva={minutosReserva} />}
       </div>
       {reserva.numeros.length > 1 && <Fichas numeros={reserva.numeros} />}
-      <p className="text-sm text-ink/70">
-        {reserva.numeros.length === 1
-          ? "Transferí y enviá el comprobante antes de que se acabe el tiempo."
-          : "Hacé una sola transferencia por el total y enviá el comprobante antes de que se acabe el tiempo."}
-      </p>
-      {restante === 0 && (
+      {restante === 0 ? (
         <Aviso>
-          Se cumplieron los 15 minutos. Si ya transferiste, enviá el
-          comprobante igual: vale mientras nadie más haya tomado el número.
+          Venció el plazo. No transfieras ahora. Si ya pagaste, enviá el
+          comprobante. Si no podés subirlo, contactá a tu vendedor.
         </Aviso>
-      )}
-
-      <dl className="divide-y divide-ink/10 rounded-2xl bg-white px-5">
-        {reserva.precio > 0 && (
-          <Fila
-            etiqueta={reserva.numeros.length === 1 ? "Monto" : "Total"}
-            valor={pesos.format(reserva.precio * reserva.numeros.length)}
-          />
-        )}
-        <div className="py-3">
-          <dt className="text-xs font-bold uppercase tracking-[0.18em] text-ink/50">
-            Alias o CBU
-          </dt>
-          <dd className="mt-1 flex items-center justify-between gap-3 font-semibold [overflow-wrap:anywhere]">
-            {reserva.alias || "A confirmar"}
-            {reserva.alias && (
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(reserva.alias);
-                  setCopiado(true);
-                }}
-                className="inline-flex shrink-0 items-center gap-2 rounded-full bg-ink px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-blue-rotary"
-              >
-                {copiado ? <Check size={14} /> : <Copy size={14} />}
-                {copiado ? "Copiado" : "Copiar"}
-              </button>
+      ) : (
+        <>
+          <p className="text-sm text-ink/70">
+            {reserva.numeros.length === 1
+              ? "Transferí y enviá el comprobante antes de que se acabe el tiempo."
+              : "Hacé una sola transferencia por el total y enviá el comprobante antes de que se acabe el tiempo."}
+          </p>
+          <dl className="divide-y divide-ink/10 rounded-2xl bg-white px-5">
+            {reserva.precio > 0 && (
+              <Fila
+                etiqueta={reserva.numeros.length === 1 ? "Monto" : "Total"}
+                valor={pesos.format(reserva.precio * reserva.numeros.length)}
+              />
             )}
-          </dd>
-        </div>
-        {reserva.titular && <Fila etiqueta="Titular" valor={reserva.titular} />}
-      </dl>
+            <div className="py-3">
+              <dt className="text-xs font-bold uppercase tracking-[0.18em] text-ink/50">
+                Alias o CBU
+              </dt>
+              <dd className="mt-1 flex items-center justify-between gap-3 font-semibold [overflow-wrap:anywhere]">
+                {reserva.alias || "A confirmar"}
+                {reserva.alias && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(reserva.alias);
+                      setCopiado(true);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-2 rounded-full bg-ink px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-blue-rotary"
+                  >
+                    {copiado ? <Check size={14} /> : <Copy size={14} />}
+                    {copiado ? "Copiado" : "Copiar"}
+                  </button>
+                )}
+              </dd>
+            </div>
+            {reserva.titular && <Fila etiqueta="Titular" valor={reserva.titular} />}
+          </dl>
+        </>
+      )}
 
       <label className="block cursor-pointer rounded-2xl border-2 border-dashed border-ink/25 px-5 py-6 text-center transition-colors hover:border-blue-rotary hover:bg-white">
         <span className="block font-bold">

@@ -1,6 +1,6 @@
 import type { Operacion } from "@/lib/rifa";
 import React from "react";
-import { confirmar, liberar, rendir } from "./acciones";
+import { cobrar, confirmar, liberar, rendir } from "./acciones";
 import { BotonConfirmar } from "./componentes";
 
 export const pesos = new Intl.NumberFormat("es-AR", {
@@ -83,10 +83,12 @@ function enlaceWhatsApp(telefono: string) {
 
 export function ListaOperaciones({
   operaciones,
+  permitirCobro = false,
   volver,
   vacio,
 }: {
   operaciones: Operacion[];
+  permitirCobro?: boolean;
   volver: string;
   vacio: string;
 }) {
@@ -155,6 +157,31 @@ export function ListaOperaciones({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {permitirCobro && operacion.efectivo_registrado && (
+                <span className="text-sm font-bold">Efectivo ya registrado</span>
+              )}
+              {permitirCobro && !operacion.efectivo_registrado &&
+                !operacion.tiene_comprobante &&
+                (operacion.estado === "reservada" || operacion.estado === "vencida") && (
+                  <form action={cobrar} className="grid gap-2">
+                    <input type="hidden" name="id" value={operacion.id} />
+                    <input type="hidden" name="volver" value={volver} />
+                    <input type="hidden" name="modo" value={operacion.estado === "vencida" ? "vencida" : "vigente"} />
+                    <label className="text-sm">
+                      <input type="checkbox" name="recibido" value="si" required />{" "}
+                      Recibí el efectivo completo por {operacion.compra.join(", ")}
+                    </label>
+                    <BotonConfirmar
+                      pregunta={`¿Confirmás el cobro en efectivo de ${operacion.comprador_nombre} por ${operacion.compra.join(", ")}? ` +
+                        (operacion.estado === "vencida"
+                          ? "Se creará una venta solo si todos siguen libres. El pedido original quedará vencido."
+                          : "La compra quedará vendida y pendiente de rendición.")}
+                      className={`${botonChico} bg-blue-rotary text-white hover:bg-ink`}
+                    >
+                      {operacion.estado === "vencida" ? "Verificar y registrar efectivo" : "Aceptar efectivo"}
+                    </BotonConfirmar>
+                  </form>
+                )}
               {operacion.tiene_comprobante && (
                 <a
                   href={`/api/panel/comprobante/${operacion.id}`}
@@ -164,7 +191,12 @@ export function ListaOperaciones({
                   Ver comprobante
                 </a>
               )}
-              {operacion.estado === "pendiente" && (
+              {operacion.estado === "pendiente" && operacion.grupo_incompleto && (
+                <span className="text-sm font-bold text-red-800">
+                  Compra incompleta. Revisá los números y el pago con el comprador.
+                </span>
+              )}
+              {operacion.estado === "pendiente" && !operacion.grupo_incompleto && (
                 <form action={confirmar}>
                   <input type="hidden" name="id" value={operacion.id} />
                   <input type="hidden" name="volver" value={volver} />

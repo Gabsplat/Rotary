@@ -41,6 +41,10 @@ export default async function Page({
     (o) => o.vendedor_id === socio.id && o.estado !== "vencida" && o.estado !== "liberada"
   );
 
+  const vencidas = operaciones.filter(
+    (o) => o.vendedor_id === socio.id && o.estado === "vencida"
+  );
+
   const porVendedor = vendedores
     .map((vendedor) => ({
       ...vendedor,
@@ -142,9 +146,23 @@ export default async function Page({
         <Tarjeta titulo="Tus ventas">
           <ListaOperaciones
             operaciones={mias}
+            permitirCobro
             volver="/panel"
             vacio="Todavía no entraron ventas por tu enlace."
           />
+          {vencidas.length > 0 && (
+            <details className="mt-5">
+              <summary className="cursor-pointer font-bold">
+                Reservas vencidas ({vencidas.length})
+              </summary>
+              <p className="my-3 text-sm">
+                Un vencimiento no acredita un pago. Revisá posibles reintentos y
+                transferencias antes de registrar efectivo. Si algún número está
+                ocupado, la compra completa se rechaza.
+              </p>
+              <ListaOperaciones operaciones={vencidas} permitirCobro volver="/panel" vacio="" />
+            </details>
+          )}
         </Tarjeta>
 
         <Tarjeta titulo="Ventas por vendedor">

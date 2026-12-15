@@ -3,7 +3,7 @@ import type { TransactionSql } from "postgres";
 import { db } from "./db";
 
 export const TOTAL_NUMEROS = 100;
-export const MINUTOS_RESERVA = 15;
+export const MINUTOS_RESERVA = 60;
 // El límite de Vercel para el cuerpo de una petición es 4,5 MB.
 export const MAX_COMPROBANTE = 4 * 1024 * 1024;
 export const MAX_NUMEROS_POR_COMPRA = 10;
@@ -39,6 +39,8 @@ export type Operacion = {
   resuelto_en: Date | null;
   resuelto_por: string | null;
   tiene_comprobante: boolean;
+  grupo_incompleto: boolean;
+  efectivo_registrado: boolean;
   // Todos los números de la misma compra, incluido este.
   compra: number[];
 };
@@ -182,15 +184,14 @@ export async function reservaPorToken(token: string) {
     { numero: number; estado: Operacion["estado"]; vence_en: Date | null }[]
   >`
     SELECT numero, estado, vence_en FROM operaciones
-    WHERE grupo = ${token} OR token = ${token}
+    WHERE COALESCE(grupo, token) = ${token}
     ORDER BY numero`;
   if (filas.length === 0) return null;
-  const reservadas = filas.filter((f) => f.estado === "reservada");
-  const vigentes = reservadas.length > 0 ? reservadas : filas;
+  const uniforme = filas.every((f) => f.estado === filas[0].estado);
   return {
-    numeros: vigentes.map((f) => f.numero),
-    estado: vigentes[0].estado,
-    vence_en: vigentes[0].vence_en,
+    numeros: filas.map((f) => f.numero),
+    estado: uniforme ? filas[0].estado : "conflicto",
+    vence_en: uniforme ? filas[0].vence_en : null,
   };
 }
 
@@ -216,17 +217,25 @@ export async function adjuntarComprobante(
   const mime = detectarMime(archivo.datos);
   if (!mime) throw new ErrorRifa("El comprobante debe ser JPG, PNG o PDF.");
 
-  const numeros = await db().begin(async (tx) => {
-    // Se acepta aunque hayan pasado los 15 minutos, siempre que nadie más
-    // haya tomado el número: en ese caso la reserva ya figura como vencida.
-    // Pasan juntos todos los números de la compra que sigan reservados. El
-    // comprobante se guarda una sola vez, en la primera operación.
-    const operaciones = await tx<{ id: number; numero: number }[]>`
+  return db().begin(async (tx) => {
+    // Tras el vencimiento se admite el comprobante solo si la compra completa
+    // sigue intacta. Bloquear antes de validar evita carreras con otra reserva.
+    const operaciones = await tx<{ id: number; numero: number; estado: string }[]>`
+      SELECT id, numero, estado FROM operaciones
+      WHERE COALESCE(grupo, token) = ${token}
+      ORDER BY id FOR UPDATE`;
+    if (!operaciones.length) throw new ErrorRifa("No encontramos esa reserva.");
+    if (operaciones.every((o) => ["pendiente", "confirmada"].includes(o.estado)))
+      throw new ErrorRifa("Ya recibimos el comprobante de esta compra.");
+    if (operaciones.some((o) => o.estado !== "reservada"))
+      throw new ErrorRifa(
+        "La reserva ya no está completa. No se guardó el comprobante. No vuelvas a pagar. Enviáselo a tu vendedor para revisar la compra."
+      );
+
+    await tx`
       UPDATE operaciones
       SET estado = 'pendiente', comprobante_en = now(), vence_en = NULL
-      WHERE (grupo = ${token} OR token = ${token}) AND estado = 'reservada'
-      RETURNING id, numero`;
-    if (operaciones.length === 0) return null;
+      WHERE id IN ${tx(operaciones.map((o) => o.id))}`;
     const primera = operaciones.reduce((a, b) => (a.id < b.id ? a : b));
     await tx`
       INSERT INTO comprobantes (operacion_id, mime, nombre, datos)
@@ -234,17 +243,6 @@ export async function adjuntarComprobante(
               ${archivo.datos})`;
     return operaciones.map((o) => o.numero).sort((a, b) => a - b);
   });
-
-  if (numeros === null) {
-    const reserva = await reservaPorToken(token);
-    if (!reserva) throw new ErrorRifa("No encontramos esa reserva.");
-    if (reserva.estado === "pendiente" || reserva.estado === "confirmada")
-      throw new ErrorRifa("Ya recibimos el comprobante de esta compra.");
-    throw new ErrorRifa(
-      "La reserva venció y el número fue tomado por otra persona. Escribile a tu vendedor."
-    );
-  }
-  return numeros;
 }
 
 // ---- Panel de socios ----
@@ -259,6 +257,15 @@ const CAMPOS_OPERACION = `
     SELECT 1 FROM comprobantes c JOIN operaciones x ON x.id = c.operacion_id
     WHERE COALESCE(x.grupo, x.token) = ${CLAVE_COMPRA}
   ) AS tiene_comprobante,
+  EXISTS (
+    SELECT 1 FROM operaciones x
+    WHERE COALESCE(x.grupo, x.token) = ${CLAVE_COMPRA}
+      AND x.estado <> o.estado
+  ) AS grupo_incompleto,
+  EXISTS (
+    SELECT 1 FROM auditoria a
+    WHERE a.operacion_id = o.id AND a.accion = 'cobrar_vencida'
+  ) AS efectivo_registrado,
   ARRAY(
     SELECT x.numero FROM operaciones x
     WHERE COALESCE(x.grupo, x.token) = ${CLAVE_COMPRA}
@@ -300,21 +307,98 @@ async function auditar(
     VALUES (${email}, ${accion}, ${operacionId}, ${detalle})`;
 }
 
-// Confirma juntos todos los números pendientes de la compra: fueron pagados
-// con una sola transferencia.
+// El bloqueo incluye los números históricos, aunque se haya liberado alguno.
+async function bloquearCompra(tx: TransactionSql, id: number) {
+  return tx<{
+    id: number; estado: string; numero: number; vendedor_id: number | null;
+  }[]>`
+    SELECT o.id, o.estado, o.numero, o.vendedor_id FROM operaciones o
+    JOIN operaciones elegida ON COALESCE(o.grupo, o.token) = COALESCE(elegida.grupo, elegida.token)
+    WHERE elegida.id = ${id}
+    ORDER BY o.id FOR UPDATE OF o`;
+}
+
 export async function confirmarPago(id: number, email: string) {
   await db().begin(async (tx) => {
-    const filas = await tx<{ id: number }[]>`
-      UPDATE operaciones o
-      SET estado = 'confirmada', resuelto_en = now(), resuelto_por = ${email}
-      FROM operaciones elegida
-      WHERE elegida.id = ${id} AND elegida.estado = 'pendiente'
-        AND COALESCE(o.grupo, o.token) = COALESCE(elegida.grupo, elegida.token)
-        AND o.estado = 'pendiente'
-      RETURNING o.id`;
-    if (filas.length === 0)
+    const filas = await bloquearCompra(tx, id);
+    if (!filas.some((o) => o.id === id && o.estado === "pendiente"))
       throw new ErrorRifa("La operación ya no está pendiente.");
+    if (filas.some((o) => o.estado !== "pendiente"))
+      throw new ErrorRifa("Compra incompleta. Revisá los números y el pago con el comprador.");
+    await tx`
+      UPDATE operaciones
+      SET estado = 'confirmada', resuelto_en = now(), resuelto_por = ${email}
+      WHERE id IN ${tx(filas.map((o) => o.id))}`;
     for (const fila of filas) await auditar(tx, email, "confirmar", fila.id);
+  });
+}
+
+// Nunca convertir una pantalla de reserva vigente en un cobro tardío implícito.
+export async function cobrarReserva(
+  id: number,
+  vendedor: { id: number; email: string },
+  modo: string,
+  recibido: boolean
+) {
+  if (!recibido || (modo !== "vigente" && modo !== "vencida"))
+    throw new ErrorRifa("Confirmá que recibiste el efectivo por toda la compra.");
+
+  await db().begin(async (tx) => {
+    const filas = await bloquearCompra(tx, id);
+    if (!filas.length || filas.some((o) => o.vendedor_id !== vendedor.id))
+      throw new ErrorRifa("La reserva no pertenece a tus ventas.");
+    const ids = filas.map((o) => o.id);
+    const [control] = await tx`
+      SELECT
+        bool_and(estado = 'reservada' AND vence_en IS NOT NULL
+                 AND vence_en > statement_timestamp()) AS vigente,
+        bool_and(estado = 'vencida' OR (estado = 'reservada' AND vence_en IS NOT NULL
+                 AND vence_en <= statement_timestamp())) AS vencida,
+        EXISTS (SELECT 1 FROM comprobantes WHERE operacion_id IN ${tx(ids)}) AS comprobante,
+        EXISTS (SELECT 1 FROM auditoria WHERE operacion_id IN ${tx(ids)}
+                AND accion = 'cobrar_vencida') AS cobrada
+      FROM operaciones WHERE id IN ${tx(ids)}`;
+    if (control.cobrada) throw new ErrorRifa("Ya registraste el efectivo de esta reserva.");
+    if (control.comprobante)
+      throw new ErrorRifa("Hay un comprobante. Revisá la transferencia antes de cobrar.");
+    if (modo === "vigente") {
+      if (!control.vigente)
+        throw new ErrorRifa("La reserva venció o cambió. Actualizá y revisá la compra.");
+      await tx`
+        UPDATE operaciones SET estado = 'confirmada', medio = 'efectivo',
+          vence_en = NULL, resuelto_por = ${vendedor.email}, resuelto_en = now()
+        WHERE id IN ${tx(ids)}`;
+      for (const fila of filas)
+        await auditar(tx, vendedor.email, "cobrar_reserva", fila.id, "Efectivo recibido");
+      return;
+    }
+
+    if (!control.vencida)
+      throw new ErrorRifa("La compra tiene operaciones activas o liberadas. Revisala antes de cobrar.");
+    // Materializar solo el vencimiento de origen. La venta nueva tiene otro
+    // grupo. El índice único arbitra incluso si otra reserva entra a la vez.
+    await tx`
+      UPDATE operaciones SET estado = 'vencida', resuelto_en = now()
+      WHERE id IN ${tx(ids)} AND estado = 'reservada'`;
+    const grupo = randomBytes(24).toString("base64url");
+    const ventas = await tx<{ id: number; numero: number }[]>`
+      INSERT INTO operaciones (numero, estado, medio, comprador_nombre, comprador_telefono,
+        vendedor_id, token, grupo, prueba, resuelto_en, resuelto_por)
+      SELECT numero, 'confirmada', 'efectivo', comprador_nombre, comprador_telefono,
+        vendedor_id, ${grupo} || '-' || numero, ${grupo}, prueba, now(), ${vendedor.email}
+      FROM operaciones WHERE id IN ${tx(ids)} ORDER BY numero
+      ON CONFLICT (numero) WHERE estado IN ('reservada','pendiente','confirmada')
+      DO NOTHING RETURNING id, numero`;
+    const ocupados = filas.filter((o) => !ventas.some((v) => v.numero === o.numero));
+    if (ocupados.length)
+      throw new ErrorRifa(
+        `Conflicto en número(s) ${ocupados.map((o) => o.numero).join(", ")}. No se registró ninguna venta. Revisá los pedidos.`
+      );
+    for (const fila of filas) {
+      const venta = ventas.find((v) => v.numero === fila.numero)!;
+      await auditar(tx, vendedor.email, "cobrar_vencida", fila.id, `Venta #${venta.id}`);
+      await auditar(tx, vendedor.email, "efectivo", venta.id, `Reserva vencida #${fila.id}`);
+    }
   });
 }
 

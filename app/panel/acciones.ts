@@ -3,6 +3,7 @@
 import { signIn, signOut } from "@/auth";
 import {
   activarRifa,
+  cobrarReserva,
   confirmarPago,
   ErrorRifa,
   guardarConfig,
@@ -59,6 +60,17 @@ export async function salir() {
 export async function confirmar(formulario: FormData) {
   await ejecutar(formulario, (socio) =>
     confirmarPago(Number(formulario.get("id")), socio.email)
+  );
+}
+
+export async function cobrar(formulario: FormData) {
+  await ejecutar(formulario, (socio) =>
+    cobrarReserva(
+      Number(formulario.get("id")),
+      socio,
+      String(formulario.get("modo")),
+      formulario.get("recibido") === "si"
+    )
   );
 }
 
