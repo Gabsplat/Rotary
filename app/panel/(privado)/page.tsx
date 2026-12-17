@@ -20,6 +20,9 @@ import {
   Tarjeta,
 } from "../ui";
 
+// Cuenta de desarrollo. Solo se excluye del desglose por vendedor.
+const SOCIO_DESARROLLO_ID = 1;
+
 export default async function Page({
   searchParams,
 }: {
@@ -61,6 +64,7 @@ export default async function Page({
     resumen.set(op.vendedor_id, vendedor);
   }
   const porVendedor = Array.from(resumen, ([id, datos]) => ({ id, ...datos }))
+    .filter(({ id }) => id !== SOCIO_DESARROLLO_ID)
     .sort((a, b) => b.vendidas - a.vendidas);
 
   const cabeceras = headers();

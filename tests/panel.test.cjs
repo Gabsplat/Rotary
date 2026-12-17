@@ -72,16 +72,21 @@ test("sin ventas no dibuja segmentos ni divide por cero", () => {
   assert.doesNotMatch(html, /NaN|Infinity|stroke-dasharray/);
 });
 
-test("el resumen incluye ventas históricas y separa los pendientes de los vendidos", async () => {
+test("el desglose excluye solo al desarrollador y conserva históricos, pendientes y socios sin ventas", async () => {
   const { default: Page } = cargar("../app/panel/(privado)/page.tsx", {
     "@/lib/rifa": {
       TOTAL_NUMEROS: 100,
       obtenerConfig: () => ({ activa: true, precio: 100 }),
-      vendedoresPublicos: () => [{ id: 1, nombre: "Ana" }],
+      vendedoresPublicos: () => [
+        { id: 1, nombre: "Desarrollo" },
+        { id: 3, nombre: "Ana" },
+        { id: 4, nombre: "Gabriel" },
+      ],
       listarOperaciones: () => [
         { estado: "confirmada", vendedor_id: 2, vendedor_nombre: "Luis" },
         { estado: "confirmada", vendedor_id: null },
-        { estado: "pendiente", vendedor_id: 1 },
+        { estado: "pendiente", vendedor_id: 3 },
+        { estado: "confirmada", vendedor_id: 1 },
         { estado: "vencida", vendedor_id: 1 },
       ],
     },
@@ -97,7 +102,8 @@ test("el resumen incluye ventas históricas y separa los pendientes de los vendi
   const hijos = React.Children.toArray(props.children);
   const grafico = hijos.findIndex((h) => h.type === VentasPorVendedor);
   assert.ok(grafico > 0 && hijos[grafico - 1].type === "dl");
+  assert.equal(hijos[grafico - 1].props.children[0].props.valor, 3);
   assert.deepEqual(hijos[grafico].props.vendedores.map(v => [v.nombre, v.vendidas, v.porVerificar]), [
-    ["Luis", 1, 0], ["Sin asignar", 1, 0], ["Ana", 0, 1],
+    ["Luis", 1, 0], ["Sin asignar", 1, 0], ["Ana", 0, 1], ["Gabriel", 0, 0],
   ]);
 });
