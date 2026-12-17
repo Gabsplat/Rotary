@@ -8,6 +8,7 @@ import { exigirSocio } from "@/lib/sesion";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { efectivo } from "../acciones";
+import VentasPorVendedor from "../VentasPorVendedor";
 import { CopiarEnlace } from "../componentes";
 import {
   Avisos,
@@ -45,12 +46,21 @@ export default async function Page({
     (o) => o.vendedor_id === socio.id && o.estado === "vencida"
   );
 
-  const porVendedor = vendedores
-    .map((vendedor) => ({
-      ...vendedor,
-      vendidas: vendidas.filter((o) => o.vendedor_id === vendedor.id).length,
-      porVerificar: pendientes.filter((o) => o.vendedor_id === vendedor.id).length,
-    }))
+  // Las ventas de socios dados de baja también integran el total del panel.
+  const resumen = new Map<number | null, { nombre: string; vendidas: number; porVerificar: number }>(
+    vendedores.map(({ id, nombre }) => [id, { nombre, vendidas: 0, porVerificar: 0 }])
+  );
+  for (const op of [...vendidas, ...pendientes]) {
+    const vendedor = resumen.get(op.vendedor_id) ?? {
+      nombre: op.vendedor_nombre || "Sin asignar",
+      vendidas: 0,
+      porVerificar: 0,
+    };
+    if (op.estado === "confirmada") vendedor.vendidas++;
+    else vendedor.porVerificar++;
+    resumen.set(op.vendedor_id, vendedor);
+  }
+  const porVendedor = Array.from(resumen, ([id, datos]) => ({ id, ...datos }))
     .sort((a, b) => b.vendidas - a.vendidas);
 
   const cabeceras = headers();
@@ -87,6 +97,8 @@ export default async function Page({
           valor={pesos.format(sinRendir.length * config.precio)}
         />
       </dl>
+
+      <VentasPorVendedor vendedores={porVendedor} />
 
       <Tarjeta titulo="Pagos por verificar">
         <ListaOperaciones
@@ -142,50 +154,27 @@ export default async function Page({
         </Tarjeta>
       </div>
 
-      <div className="grid gap-8 lg:grid-cols-2">
-        <Tarjeta titulo="Tus ventas">
-          <ListaOperaciones
-            operaciones={mias}
-            permitirCobro
-            volver="/panel"
-            vacio="Todavía no entraron ventas por tu enlace."
-          />
-          {vencidas.length > 0 && (
-            <details className="mt-5">
-              <summary className="cursor-pointer font-bold">
-                Reservas vencidas ({vencidas.length})
-              </summary>
-              <p className="my-3 text-sm">
-                Un vencimiento no acredita un pago. Revisá posibles reintentos y
-                transferencias antes de registrar efectivo. Si algún número está
-                ocupado, la compra completa se rechaza.
-              </p>
-              <ListaOperaciones operaciones={vencidas} permitirCobro volver="/panel" vacio="" />
-            </details>
-          )}
-        </Tarjeta>
-
-        <Tarjeta titulo="Ventas por vendedor">
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs font-bold uppercase tracking-[0.18em] text-ink/50">
-              <tr>
-                <th className="pb-3">Vendedor</th>
-                <th className="pb-3 text-right">Vendidos</th>
-                <th className="pb-3 text-right">Por verificar</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-ink/10">
-              {porVendedor.map((vendedor) => (
-                <tr key={vendedor.id}>
-                  <td className="py-3 font-semibold">{vendedor.nombre}</td>
-                  <td className="py-3 text-right tabular-nums">{vendedor.vendidas}</td>
-                  <td className="py-3 text-right tabular-nums">{vendedor.porVerificar}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Tarjeta>
-      </div>
+      <Tarjeta titulo="Tus ventas">
+        <ListaOperaciones
+          operaciones={mias}
+          permitirCobro
+          volver="/panel"
+          vacio="Todavía no entraron ventas por tu enlace."
+        />
+        {vencidas.length > 0 && (
+          <details className="mt-5">
+            <summary className="cursor-pointer font-bold">
+              Reservas vencidas ({vencidas.length})
+            </summary>
+            <p className="my-3 text-sm">
+              Un vencimiento no acredita un pago. Revisá posibles reintentos y
+              transferencias antes de registrar efectivo. Si algún número está
+              ocupado, la compra completa se rechaza.
+            </p>
+            <ListaOperaciones operaciones={vencidas} permitirCobro volver="/panel" vacio="" />
+          </details>
+        )}
+      </Tarjeta>
     </>
   );
 }

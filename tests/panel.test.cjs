@@ -50,3 +50,54 @@ test("el panel separa comprobantes, grupos incompletos y rendición de ventas", 
   assert.match(venta, /Marcar rendido/);
   assert.doesNotMatch(venta, /Aceptar efectivo/);
 });
+
+const VentasPorVendedor = cargar("../app/panel/VentasPorVendedor.tsx", {}).default;
+
+test("el anillo representa las 100 ventas y conserva al vendedor sin ventas", () => {
+  const vendedores = [43, 13, 10, 10, 9, 8, 5, 1, 1, 0].map((vendidas, id) => ({
+    id, nombre: "Socio " + id, vendidas, porVerificar: 0,
+  }));
+  const html = renderToStaticMarkup(React.createElement(VentasPorVendedor, { vendedores }));
+  assert.match(html, />100<\/span>/);
+  assert.equal((html.match(/stroke-dasharray=/g) || []).length, 9);
+  assert.match(html, /Socio 0 \(43/);
+  assert.match(html, /Socio 9/);
+});
+
+test("sin ventas no dibuja segmentos ni divide por cero", () => {
+  const vendedores = [{ id: 1, nombre: "Ana", vendidas: 0, porVerificar: 2 }];
+  const html = renderToStaticMarkup(React.createElement(VentasPorVendedor, { vendedores }));
+  assert.match(html, /Sin ventas confirmadas/);
+  assert.match(html, />2<\/span>/);
+  assert.doesNotMatch(html, /NaN|Infinity|stroke-dasharray/);
+});
+
+test("el resumen incluye ventas históricas y separa los pendientes de los vendidos", async () => {
+  const { default: Page } = cargar("../app/panel/(privado)/page.tsx", {
+    "@/lib/rifa": {
+      TOTAL_NUMEROS: 100,
+      obtenerConfig: () => ({ activa: true, precio: 100 }),
+      vendedoresPublicos: () => [{ id: 1, nombre: "Ana" }],
+      listarOperaciones: () => [
+        { estado: "confirmada", vendedor_id: 2, vendedor_nombre: "Luis" },
+        { estado: "confirmada", vendedor_id: null },
+        { estado: "pendiente", vendedor_id: 1 },
+        { estado: "vencida", vendedor_id: 1 },
+      ],
+    },
+    "@/lib/sesion": { exigirSocio: () => ({ id: 1 }) },
+    "next/headers": { headers: () => new Map() },
+    "next/link": {},
+    "../acciones": {},
+    "../componentes": {},
+    "../ui": { pesos: new Intl.NumberFormat("es-AR") },
+    "../VentasPorVendedor": { default: VentasPorVendedor, __esModule: true },
+  });
+  const { props } = await Page({ searchParams: {} });
+  const hijos = React.Children.toArray(props.children);
+  const grafico = hijos.findIndex((h) => h.type === VentasPorVendedor);
+  assert.ok(grafico > 0 && hijos[grafico - 1].type === "dl");
+  assert.deepEqual(hijos[grafico].props.vendedores.map(v => [v.nombre, v.vendidas, v.porVerificar]), [
+    ["Luis", 1, 0], ["Sin asignar", 1, 0], ["Ana", 0, 1],
+  ]);
+});
