@@ -63,8 +63,27 @@ export default async function Page({
     else vendedor.porVerificar++;
     resumen.set(op.vendedor_id, vendedor);
   }
+  // Cada grupo empieza por el ID cuyo nombre se muestra. Agrupar solo
+  // después de contar conserva las ventas históricas de cuentas inactivas.
+  resumen.delete(SOCIO_DESARROLLO_ID);
+  const usados = new Set<number>();
+  for (const grupo of (process.env.GRUPOS_VENDEDORES || "").split(",")) {
+    const ids = grupo.trim().split(":").map(Number);
+    if (ids.length < 2 || new Set(ids).size !== ids.length ||
+        ids.some(id => !Number.isSafeInteger(id) || id <= 0 || usados.has(id))) continue;
+    const [principal, ...alias] = ids;
+    const destino = resumen.get(principal);
+    if (!destino) continue;
+    for (const id of alias) {
+      const origen = resumen.get(id);
+      if (!origen) continue;
+      destino.vendidas += origen.vendidas;
+      destino.porVerificar += origen.porVerificar;
+      resumen.delete(id);
+    }
+    ids.forEach(id => usados.add(id));
+  }
   const porVendedor = Array.from(resumen, ([id, datos]) => ({ id, ...datos }))
-    .filter(({ id }) => id !== SOCIO_DESARROLLO_ID)
     .sort((a, b) => b.vendidas - a.vendidas);
 
   const cabeceras = headers();

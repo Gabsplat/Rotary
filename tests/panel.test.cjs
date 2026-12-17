@@ -72,7 +72,13 @@ test("sin ventas no dibuja segmentos ni divide por cero", () => {
   assert.doesNotMatch(html, /NaN|Infinity|stroke-dasharray/);
 });
 
-test("el desglose excluye solo al desarrollador y conserva históricos, pendientes y socios sin ventas", async () => {
+async function resumenPanel(t, grupos = "", datos = {}) {
+  const previo = process.env.GRUPOS_VENDEDORES;
+  t.after(() => {
+    if (previo === undefined) delete process.env.GRUPOS_VENDEDORES;
+    else process.env.GRUPOS_VENDEDORES = previo;
+  });
+  process.env.GRUPOS_VENDEDORES = grupos;
   const { default: Page } = cargar("../app/panel/(privado)/page.tsx", {
     "@/lib/rifa": {
       TOTAL_NUMEROS: 100,
@@ -89,6 +95,7 @@ test("el desglose excluye solo al desarrollador y conserva históricos, pendient
         { estado: "confirmada", vendedor_id: 1 },
         { estado: "vencida", vendedor_id: 1 },
       ],
+      ...datos,
     },
     "@/lib/sesion": { exigirSocio: () => ({ id: 1 }) },
     "next/headers": { headers: () => new Map() },
@@ -102,8 +109,39 @@ test("el desglose excluye solo al desarrollador y conserva históricos, pendient
   const hijos = React.Children.toArray(props.children);
   const grafico = hijos.findIndex((h) => h.type === VentasPorVendedor);
   assert.ok(grafico > 0 && hijos[grafico - 1].type === "dl");
-  assert.equal(hijos[grafico - 1].props.children[0].props.valor, 3);
-  assert.deepEqual(hijos[grafico].props.vendedores.map(v => [v.nombre, v.vendidas, v.porVerificar]), [
+  return {
+    total: hijos[grafico - 1].props.children[0].props.valor,
+    filas: hijos[grafico].props.vendedores.map(v => [v.nombre, v.vendidas, v.porVerificar]),
+  };
+}
+
+test("el desglose excluye solo al desarrollador y conserva históricos, pendientes y socios sin ventas", async t => {
+  const { total, filas } = await resumenPanel(t);
+  assert.equal(total, 3);
+  assert.deepEqual(filas, [
     ["Luis", 1, 0], ["Sin asignar", 1, 0], ["Ana", 0, 1], ["Gabriel", 0, 0],
   ]);
+});
+
+test("agrupa por ID las ventas y pendientes sin unir homónimos ni alterar el total", async t => {
+  const ventas = (id, cantidad) => Array.from({ length: cantidad }, () => ({
+    estado: "confirmada", vendedor_id: id,
+  }));
+  const { total, filas } = await resumenPanel(t, "4:11", {
+    vendedoresPublicos: () => [
+      { id: 11, nombre: "Walter" }, { id: 4, nombre: "Walter Palacio" },
+      { id: 12, nombre: "Walter" }, { id: 8, nombre: "Ana" },
+    ],
+    listarOperaciones: () => [
+      ...ventas(11, 13), ...ventas(4, 9), ...ventas(8, 15),
+      { estado: "pendiente", vendedor_id: 11 }, { estado: "pendiente", vendedor_id: 4 },
+    ],
+  });
+  assert.equal(total, 37);
+  assert.deepEqual(filas, [["Walter Palacio", 22, 2], ["Ana", 15, 0], ["Walter", 0, 0]]);
+});
+
+test("una configuración inválida o sin principal no descarta ventas", async t => {
+  const { filas } = await resumenPanel(t, "99:2,3:3,4:abc,1:2");
+  assert.deepEqual(filas, [["Luis", 1, 0], ["Sin asignar", 1, 0], ["Ana", 0, 1], ["Gabriel", 0, 0]]);
 });
