@@ -1,3 +1,5 @@
+import ExportarExcel from "../ExportarExcel";
+import { gruposVendedores } from "@/lib/grupos";
 import {
   listarOperaciones,
   obtenerConfig,
@@ -66,23 +68,14 @@ export default async function Page({
   // Cada grupo empieza por el ID cuyo nombre se muestra. Agrupar solo
   // después de contar conserva las ventas históricas de cuentas inactivas.
   resumen.delete(SOCIO_DESARROLLO_ID);
-  const usados = new Set<number>();
-  for (const grupo of (process.env.GRUPOS_VENDEDORES || "").split(",")) {
-    const ids = grupo.trim().split(":").map(Number);
-    if (ids.length < 2 || new Set(ids).size !== ids.length ||
-        ids.some(id => !Number.isSafeInteger(id) || id <= 0 || usados.has(id))) continue;
-    const [principal, ...alias] = ids;
+  gruposVendedores(new Set(resumen.keys())).forEach((principal, id) => {
     const destino = resumen.get(principal);
-    if (!destino) continue;
-    for (const id of alias) {
-      const origen = resumen.get(id);
-      if (!origen) continue;
-      destino.vendidas += origen.vendidas;
-      destino.porVerificar += origen.porVerificar;
-      resumen.delete(id);
-    }
-    ids.forEach(id => usados.add(id));
-  }
+    const origen = resumen.get(id);
+    if (!destino || !origen) return;
+    destino.vendidas += origen.vendidas;
+    destino.porVerificar += origen.porVerificar;
+    resumen.delete(id);
+  });
   const porVendedor = Array.from(resumen, ([id, datos]) => ({ id, ...datos }))
     .sort((a, b) => b.vendidas - a.vendidas);
 
@@ -93,9 +86,12 @@ export default async function Page({
   return (
     <>
       <div>
-        <h1 className="font-display text-4xl sm:text-5xl tracking-tight">
-          {config.nombre}
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="font-display text-4xl sm:text-5xl tracking-tight">
+            {config.nombre}
+          </h1>
+          <ExportarExcel />
+        </div>
         {!config.activa && (
           <p className="mt-4 rounded-2xl border border-gold-rotary bg-gold-rotary/15 px-5 py-4 text-sm font-semibold">
             Modo de prueba: todo lo que se cargue ahora se borra al activar la

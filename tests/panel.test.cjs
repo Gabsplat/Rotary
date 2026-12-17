@@ -103,6 +103,8 @@ async function resumenPanel(t, grupos = "", datos = {}) {
     "../acciones": {},
     "../componentes": {},
     "../ui": { pesos: new Intl.NumberFormat("es-AR") },
+    "@/lib/grupos": cargar("../lib/grupos.ts", {}),
+    "../ExportarExcel": { default: () => null, __esModule: true },
     "../VentasPorVendedor": { default: VentasPorVendedor, __esModule: true },
   });
   const { props } = await Page({ searchParams: {} });
@@ -144,4 +146,19 @@ test("agrupa por ID las ventas y pendientes sin unir homónimos ni alterar el to
 test("una configuración inválida o sin principal no descarta ventas", async t => {
   const { filas } = await resumenPanel(t, "99:2,3:3,4:abc,1:2");
   assert.deepEqual(filas, [["Luis", 1, 0], ["Sin asignar", 1, 0], ["Ana", 0, 1], ["Gabriel", 0, 0]]);
+});
+
+test("el exportador arranca con la plantilla de cinco columnas y datos de ejemplo", () => {
+  const icono = () => null;
+  const { default: Exportar } = cargar("../app/panel/ExportarExcel.tsx", {
+    "@/lib/columnas": cargar("../lib/columnas.ts"),
+    "lucide-react": { Check: icono, Download: icono, FileSpreadsheet: icono, Plus: icono, X: icono },
+  });
+  const html = renderToStaticMarkup(React.createElement(Exportar));
+  assert.match(html, /Exportar Excel/);
+  assert.match(html, /Ventas confirmadas/);
+  assert.match(html, /Datos de ejemplo/);
+  assert.match(html, /5 columnas/);
+  assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, 5);
+  assert.match(html, /Descargar Excel/);
 });
